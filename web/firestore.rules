@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string && !request.auth.token.email.matches('.*@orders[.]invalid');
+    }
+    function operator() {
+      return signedIn() && request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.level == 'owner';
+    }
+    // Web SDK configuration for the static domain. Only this one document
+    // is public. Reject it if anyone adds a non-public field by mistake.
+    match /public/web {
+      allow get: if resource.data.keys().hasOnly(['apiKey']) &&
+        resource.data.apiKey is string && resource.data.apiKey.matches('^AIza[A-Za-z0-9_-]{35}$');
+      allow list, write: if false;
+    }
+    match /roles/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    function price(value) {
+      return value is int && value >= 500 && value <= 999999999;
+    }
+    function text(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max && (min == 0 || value.trim().size() >= min);
+    }
+    function validId(id) {
+      return id is string && id.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+    }
+    function link(links, i) {
+      return links.size() <= i || (text(links[i], 9, 500) && links[i].matches('(?i)^https?://[^/\\s@]+(/[^\\s]*)?$'));
+    }
+    function validForm(f) {
+      return f is map && f.keys().hasOnly(['title','features','contact','count','category','hosting','links','accepted','budget','deadline','extra','negotiable']) &&
+        text(f.title, 2, 90) && text(f.features, 10, 3500) && text(f.extra, 0, 1200) &&
+        f.category in ['appearance','tools','mods','server','bots','custom'] &&
+        f.hosting in ['none','mine','free','unsure'] && f.count is int && f.count >= 1 && f.count <= 99 &&
+        f.accepted == true && f.negotiable is bool && (f.budget == null || price(f.budget)) &&
+        f.contact is string && f.contact.matches('^@[a-zA-Z][a-zA-Z0-9_]{3,31}$') &&
+        (f.deadline == '' || f.deadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        f.links is list && f.links.size() <= 4 && link(f.links,0) && link(f.links,1) && link(f.links,2) && link(f.links,3);
+    }
+    function stampFields(d) {
+      return d.updated == request.time && d.version is int;
+    }
+    function limited(uid, id) {
+      let quota = getAfter(/databases/$(database)/documents/limits/$(uid)).data;
+      return quota.last == id && quota.at == request.time;
+    }
+    match /limits/{uid} {
+      function validCounter(d) {
+        return signedIn() && request.auth.uid == uid && d.keys().hasOnly(['start','at','last','count']) &&
+          d.at == request.time && validId(d.last) && d.count is int && d.count >= 1 && d.count <= 10 &&
+          !exists(/databases/$(database)/documents/applications/$(d.last)) &&
+          getAfter(/databases/$(database)/documents/applications/$(d.last)).data.customer == uid;
+      }
+      function start(d) { return d.start == request.time && d.count == 1; }
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if validCounter(request.resource.data) && start(request.resource.data);
+      allow update: if validCounter(request.resource.data) &&
+        ((request.time >= resource.data.start + duration.value(1, 'h') && start(request.resource.data)) ||
+        (request.resource.data.start == resource.data.start && request.resource.data.count == resource.data.count + 1));
+    }
+
+    match /applications/{id} {
+      function mine(d) { return signedIn() && d.customer == request.auth.uid && d.trashed == null; }
+      function initial(d) {
+        return validId(id) && mine(d) && d.keys().hasOnly(['customer','request','created','updated','history','version','price','seen','trashed','stage']) &&
+          d.version == 1 && d.stage == 'review' && d.price == null && d.seen == null &&
+          d.created == request.time && stampFields(d) && validForm(d.request) &&
+          d.history == {'1':{'author':'customer','at':request.time,'stage':'review','price':null,'note':''}} &&
+          limited(request.auth.uid,id);
+      }
+      function changed(fields) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields); }
+      function increment(d) { return stampFields(d) && d.version == resource.data.version + 1; }
+      function appended(d, staff) {
+        let key = string(d.version);
+        let e = d.history[key];
+        return increment(d) && resource.data.trashed == null && d.history.size() <= 400 &&
+          d.history.diff(resource.data.history).affectedKeys().hasOnly([key]) && !(key in resource.data.history) &&
+          e.keys().hasOnly(['author','at','stage','price','note']) && e.at == request.time &&
+          e.stage == d.stage && e.price == d.price && e.author == (staff ? 'owner' : 'customer') &&
+          text(e.note, staff ? 0 : 1, 1200);
+      }
+      function reply(d) {
+        return mine(resource.data) && changed(['history','version','updated','seen']) && d.seen == null && appended(d,false);
+      }
+      function decision(d) {
+        return changed(['stage','price','seen','history','version','updated']) && appended(d,true) && d.seen == request.time &&
+          d.stage in ['review','processing','accepted','discussion','deposit','development','testing','balance','delivered','declined'] &&
+          (price(d.price) || (d.price == null && d.stage in ['review','processing','accepted','discussion','declined'])) &&
+          (d.stage != 'declined' || resource.data.stage == 'declined' || d.history[string(d.version)].note.trim().size() > 0);
+      }
+      function archive(d) {
+        return changed(['trashed','version','updated']) && increment(d) &&
+          ((resource.data.trashed == null && d.trashed == request.time) ||
+           (resource.data.trashed != null && d.trashed == null));
+      }
+      function opened(d) { return changed(['seen']) && d.seen == request.time && resource.data.trashed == null; }
+      allow get, list: if operator() || mine(resource.data);
+      allow create: if signedIn() && initial(request.resource.data);
+      allow update: if reply(request.resource.data) ||
+        (operator() && (opened(request.resource.data) || archive(request.resource.data) || decision(request.resource.data)));
+      allow delete: if operator() && resource.data.trashed != null;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

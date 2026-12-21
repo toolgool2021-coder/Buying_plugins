@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.firebase/
+.env*
+*.pem
+*.log
+*.local
+*.key
+*serviceAccount*.json
+*adminsdk*.json
+.DS_Store
