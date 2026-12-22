@@ -6,8 +6,8 @@
   const telegram='https://t.me/Toolgool';
   const storage='tl.order.v1';
   const hosting={unsure:'Нужна консультация',none:'Без сервера',mine:'Есть свой сервер',free:'Нужен бесплатный хостинг'};
-  const stages={review:'В очереди',processing:'На проверке',accepted:'Одобрена',discussion:'Обсуждение',deposit:'Ожидает предоплаты',development:'В разработке',testing:'Проверка и показ',balance:'Ожидает доплаты',delivered:'Передан клиенту',declined:'Отклонена'};
-  const hints={processing:'Изучаю требования и технические ограничения.',accepted:'Заявка принята. Согласуем цену и срок.',review:'Разработчик проверит возможность реализации и предложит условия.',discussion:'Уточните функции, цену и срок с разработчиком.',deposit:'Переведите предоплату только после согласования условий с @Toolgool.',development:'Предоплата подтверждена. Разработка началась.',testing:'Посмотрите демонстрацию и сообщите, всё ли работает по заданию.',balance:'После демонстрации согласуйте с @Toolgool оплату второй половины.',delivered:'Оплата подтверждена. Плагин передан, начался год бесплатной поддержки.',declined:'Причина указана ниже. Если остались вопросы, напишите разработчику.'};
+  const stages={review:'В очереди',processing:'На проверке',accepted:'Одобрена',discussion:'Обсуждение',deposit:'Ожидает предоплаты',development:'В разработке',testing:'Проверка и показ',ready:'Плагин готов',balance:'Ожидает доплаты',delivered:'Передан клиенту',declined:'Отклонена'};
+  const hints={processing:'Изучаю требования и технические ограничения.',accepted:'Заявка принята. Согласуем цену и срок.',review:'Разработчик проверит возможность реализации и предложит условия.',discussion:'Уточните функции, цену и срок с разработчиком.',deposit:'Переведите предоплату только после согласования условий с @Toolgool.',development:'Предоплата подтверждена. Разработка началась.',testing:'Посмотрите демонстрацию и сообщите, всё ли работает по заданию.',ready:'Плагин готов. Обсудите демонстрацию и передачу файла с @Toolgool.',balance:'После демонстрации согласуйте с @Toolgool оплату второй половины.',delivered:'Плагин передан. Для поддержки или правок получите ID и предъявите чек.',declined:'Причина указана ниже. Если остались вопросы, напишите разработчику.'};
   let draft=null, page=0, session=null, busy=false, epoch=0;
   const active=()=>workspace.open;
   const today=()=>new Date(Date.now()+6*3600000).toISOString().slice(0,10);
@@ -41,7 +41,7 @@
   workspace.addEventListener('close',()=>{epoch++});
   let connection;
   function account(){
-    return connection??=import('/public/account.js').catch(()=>{
+    return connection??=import('/public/account.js?v=16').catch(()=>{
       connection=null;
       throw new Error('Не удалось подключиться. Проверьте интернет и обновите страницу.');
     });
@@ -97,7 +97,7 @@
     (d.links.length?'<div><dt>Примеры</dt><dd>'+d.links.filter(link=>/^https?:\/\/[^\s]+$/i.test(link)).map(link=>'<a rel="noopener noreferrer nofollow" target="_blank" href="'+esc(link)+'">'+esc(link)+'</a>').join('<br>')+'</dd></div>':'')+'</dl>';
   }
   function review(){
-    return summary(payload())+`<p class="hint">Заявка бесплатна. Обсудим итоговую цену до начала работы. Не указывайте пароли, токены и данные для оплаты.</p>
+    return summary(payload())+`<p class="hint">Заявка бесплатна. Цену согласуем до начала работы. Гарантия действует 6 месяцев с отметки «Плагин готов». Для поддержки и правок нужны чек и действующий ID из «Моих заказов». Новые функции могут оплачиваться отдельно. Не указывайте пароли, токены и данные для оплаты.</p>
       <div id="session-check" aria-live="polite">Проверяю соединение…</div>`;
   }
   function remember(form){

@@ -7,7 +7,7 @@
     get(key){try{return localStorage.getItem('tl.'+key)}catch{return null}},
     set(key,v){try{localStorage.setItem('tl.'+key,v)}catch{}}
   };
-  if(root.dataset.service==='local' && (/^\/(login|orders|admin)\/?$/.test(location.pathname)||['login','admin','orders'].includes(new URLSearchParams(location.search).get('view')))){
+  if(root.dataset.service==='local' && (/^\/(login|orders|admin)\/?$/.test(location.pathname)||['check','login','admin','orders'].includes(new URLSearchParams(location.search).get('view')))){
     root.dataset.fx=motion.matches?'off':memory.get('motion')||'on';
     return;
   }
@@ -329,6 +329,76 @@
     }
     pen.restore();
   }
+  // Tilt the particle tunnel towards the pointer. Project each curved trail
+  // on the appropriate canvas, leaving the face of the puzzle unobstructed.
+  function portal(pen,front,phase,strength){
+    if(strength<.01)return;
+    const lanes=mobile?38:72;
+    pen.save();
+    pen.translate(front?size*.9:cx,front?size*.9:cy);
+    pen.rotate(-.39+px*.18+phase*.31);
+    pen.globalCompositeOperation='lighter';
+    pen.lineCap='round';
+    const tilt=.75+py*.09;
+    for(let i=0;i<lanes;i++){
+      const life=(i*.618034+phase*1.8)%1;
+      const angle=i*2.4+phase*6-life*1.15;
+      if((Math.sin(angle)>0)!==front)continue;
+      const r=size*(.31+.54*life**2);
+      const trail=.07+.33*life;
+      const a=Math.sin(Math.PI*life)*strength;
+      pen.beginPath();
+      for(let j=0;j<6;j++){
+        const q=j/5,theta=angle-q*trail;
+        const dist=r-size*.12*life*q;
+        const x=Math.cos(theta)*dist, y=Math.sin(theta)*dist*tilt;
+        if(!j)pen.moveTo(x,y);else pen.lineTo(x,y);
+      }
+      pen.strokeStyle=i%5===0?'#ffe4aa':'#ff501a';
+      pen.lineWidth=4+2*life;pen.globalAlpha=a*.13;pen.stroke();
+      pen.lineWidth=.65+1.4*life;pen.globalAlpha=a;pen.stroke();
+    }
+    const theta=front?0:Math.PI;
+    for(let i=0;i<3;i++){
+      const u=(phase*2+i/3)%1,r=size*(.29+.38*u);
+      pen.beginPath();pen.ellipse(0,0,r,r*tilt,0,theta,theta+Math.PI);
+      pen.globalAlpha=strength*Math.sin(Math.PI*u)*.52;
+      pen.strokeStyle=i===1?'#ffc187':'#ff521c';pen.lineWidth=1.3;pen.stroke();
+    }
+    pen.restore();
+  }
+  // Bolts meet the moving chips at their actual coordinates. Smooth waves
+  // keep the branches alive without full-screen flashes or random jitter.
+  function lightning(k,strength){
+    if(strength<.015)return;
+    ctx.save();ctx.translate(cx,cy);ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.globalCompositeOperation='lighter';
+    for(const [i,f] of fragments.entries()){
+      const [x,y]=offset(f,k);
+      const power=strength*(.64+.34*Math.cos(i*2.4+t*6.2));
+      ctx.beginPath();ctx.moveTo(0,0);
+      for(let j=1;j<=24;j++){
+        const u=j/24;
+        const wave=Math.sin(u*Math.PI)*(.097*Math.sin(j*2.24+i*9+t*12)+.054*Math.sin(j*5.3-t*19));
+        const a=x*u-y*wave,b=y*u+x*wave;
+        ctx.lineTo(a,b);
+        if(j===14||j===19){
+          const side=j===14?.14:-.09;
+          ctx.lineTo(a+x*.04-y*side,b+y*.04+x*side);
+          ctx.lineTo(a+x*.14-y*side*.8,b+y*.14+x*side*.8);
+          ctx.moveTo(a,b);
+        }
+      }
+      ctx.globalAlpha=power*.18;ctx.lineWidth=9;ctx.strokeStyle='#ff4316';ctx.stroke();
+      ctx.globalAlpha=power*.54;ctx.lineWidth=3.8;ctx.strokeStyle='#ff7327';ctx.stroke();
+      ctx.globalAlpha=power;ctx.lineWidth=1.36;ctx.strokeStyle='#fff6cd';ctx.stroke();
+      const r=size*.11;
+      const glow=ctx.createRadialGradient(x,y,0,x,y,r);
+      glow.addColorStop(0,'#fff8ca');glow.addColorStop(.29,'#ff6721a8');glow.addColorStop(1,'#ff370000');
+      ctx.fillStyle=glow;ctx.fillRect(x-r,y-r,r*2,r*2);
+    }
+    ctx.restore();
+  }
   function paint(){
     if(!width||!size||!ctx)return;
     ctx.clearRect(0,0,width,height);
@@ -350,14 +420,23 @@
       }
     }
     sky.clearRect(0,0,size*1.8,size*1.8);if(active)currents(k);drawPaths(ctx,false,k);drawPaths(sky,true,k);drift();
-    if(active){pulseStream(ctx,false,k);pulseStream(sky,true,k);reactor(elapsed)}
+    if(active){
+      pulseStream(ctx,false,k);pulseStream(sky,true,k);reactor(elapsed);
+      const intro=elapsed>2.4 && t<2.15 ? Math.sin(Math.PI*t/2.15)*.48 : 0;
+      const strength=Math.max(mode===6?k:0,intro);
+      if(strength>.01){
+        const phase=intro>0?t/2.15:elapsed/1.45;
+        portal(ctx,false,phase,strength);portal(sky,true,phase,strength);
+      }
+      lightning(k,Math.max(charge,mode===7?k:0));
+    }
     for(const f of fragments)shard(f,k);
     for(const [x,y,s,r] of glyphs){
       if(mobile&&x>0&&s!=='/>')continue;
       ctx.save();ctx.translate(cx+size*x+px*14,cy+size*y+Math.sin(t*.65+x*4)*8);
       ctx.rotate(r);ctx.fillStyle=rgba(.65+.22*Math.sin(y*8+t));ctx.font='600 '+Math.max(12,size*.037)+'px monospace';ctx.fillText(s,0,0);ctx.restore();
     }
-    if(k>0){
+    if(k>0&&mode!==6&&mode!==7){
       ctx.font='bold '+Math.max(9,size/43)+'px monospace';
       for(const pt of points){
         const d=Math.max(0,1-k)*.66;
@@ -434,7 +513,7 @@
   let jobs=[];
   piece.onclick=e=>{
     if(!active||(blockClick&&e.detail))return;
-    tapMode=({0:1,1:2,2:3,3:5,5:0})[tapMode];
+    tapMode=({0:6,6:7,7:1,1:2,2:3,3:5,5:0})[tapMode];
     launch(tapMode);
   };
   function launch(next){
@@ -446,7 +525,8 @@
     if(mode===5)art.classList.add('tracing');else art.classList.remove('tracing');
     explode();started=t;art.classList.remove('assembling');void art.offsetWidth;art.classList.add('assembling');
     const output=$('.compile output');
-    const scripts=[['run plugin.py','on_load()','running ✓'],['build plugin.py','import exteragram','plugin ready ✓'],['test plugin.py','check hooks()','tests passed ✓'],['inspect mesh','trace layers()','mesh ready ✓'],['release()','launch plugin.py','online ✓'],['debug plugin.py','render layers()','trace complete ✓']];
+    const scripts=[['run plugin.py','on_load()','running ✓'],['build plugin.py','import exteragram','plugin ready ✓'],['test plugin.py','check hooks()','tests passed ✓'],['inspect mesh','trace layers()','mesh ready ✓'],['release()','launch plugin.py','online ✓'],['debug plugin.py','render layers()','trace complete ✓'],
+      ['init portal()','warp(mesh)','orbit locked ✓'],['connect nodes','signal.emit()','nodes synced ✓']];
     const script=scripts[mode];
     output.textContent=script[0];
     jobs=[setTimeout(()=>output.textContent=script[1],480),setTimeout(()=>output.textContent=script[2],1130),

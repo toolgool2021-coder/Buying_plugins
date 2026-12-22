@@ -66,6 +66,67 @@ service cloud.firestore {
         (request.resource.data.start == resource.data.start && request.resource.data.count == resource.data.count + 1));
     }
 
+    function complete(d) {
+      return 'readyAt' in d || d.stage == 'delivered';
+    }
+    function liveCode(d) {
+      return d.trashed == null && complete(d) && 'supportAt' in d &&
+        d.supportAt <= request.time && request.time < d.supportAt + duration.value(24, 'h');
+    }
+    function orderPath(id) { return /databases/$(database)/documents/applications/$(id); }
+    function supportPath(key) { return /databases/$(database)/documents/supportIds/$(key); }
+    function linkPath(key) { return /databases/$(database)/documents/checkLinks/$(key); }
+    function validKey(k) { return k is string && k.matches('^[A-HJ-NP-Z2-9]{20}$'); }
+    function projected(d) {
+      return complete(d) ? 'ready' : d.stage == 'declined' ? 'declined' :
+        d.stage in ['accepted','deposit','development','testing','balance'] ? 'approved' : 'pending';
+    }
+    match /checkLinks/{key} {
+      allow create: if operator() && validId(key) && request.resource.data.keys().hasOnly(['order']) &&
+        validId(request.resource.data.order) && getAfter(orderPath(request.resource.data.order)).data.viewKey == key;
+      allow delete: if operator() && !existsAfter(orderPath(resource.data.order));
+    }
+    match /checks/{key} {
+      function matchesOrder(card, link, d) {
+        return d.trashed == null && d.viewKey == key &&
+          card.keys().hasOnly(['number','state','start']) && card.state == projected(d) &&
+          card.number.matches('^[a-f0-9]{8}$') && link.order.matches('^'+card.number+'.*') &&
+          (card.state == 'ready' ? (card.start is timestamp && card.start == d.get('readyAt',card.start)) :
+            card.start == null);
+      }
+      function publicCard(card){
+        let link=get(linkPath(key)).data;
+        return matchesOrder(card,link,get(orderPath(link.order)).data);
+      }
+      function newCard(card){
+        let link=getAfter(linkPath(key)).data;
+        return matchesOrder(card,link,getAfter(orderPath(link.order)).data);
+      }
+      allow get: if validId(key) && publicCard(resource.data);
+      allow create, update: if operator() && newCard(request.resource.data);
+      allow delete: if operator() && !existsAfter(linkPath(key));
+    }
+    match /supportIds/{key} {
+      function validIndex(e) {
+        let d=get(orderPath(e.order)).data;
+        return operator() && liveCode(d) && d.supportKey == key && d.supportAt == e.at;
+      }
+      function registering(e) {
+        let d=getAfter(orderPath(e.order)).data;
+        return e.keys().hasOnly(['order','at']) && e.at == request.time && d.customer == request.auth.uid &&
+          d.supportKey == key && d.supportAt == request.time && liveCode(d);
+      }
+      function retiring(e) {
+        let d=get(orderPath(e.order)).data;
+        return d.supportKey == key && request.resource.data == {'retired':true} &&
+          ((operator() && !existsAfter(orderPath(e.order))) ||
+           (d.customer == request.auth.uid && !liveCode(d) && getAfter(orderPath(e.order)).data.supportKey != key));
+      }
+      allow get: if signedIn() && validIndex(resource.data);
+      allow create: if signedIn() && validKey(key) && registering(request.resource.data);
+      allow update: if signedIn() && retiring(resource.data);
+    }
+
     match /applications/{id} {
       function mine(d) { return signedIn() && d.customer == request.auth.uid && d.trashed == null; }
       function initial(d) {
@@ -82,17 +143,53 @@ service cloud.firestore {
         let e = d.history[key];
         return increment(d) && resource.data.trashed == null && d.history.size() <= 400 &&
           d.history.diff(resource.data.history).affectedKeys().hasOnly([key]) && !(key in resource.data.history) &&
-          e.keys().hasOnly(['author','at','stage','price','note']) && e.at == request.time &&
+          e.keys().hasOnly(!staff && complete(resource.data) ? ['author','at','stage','price','note','supportKey'] : ['author','at','stage','price','note']) && e.at == request.time &&
           e.stage == d.stage && e.price == d.price && e.author == (staff ? 'owner' : 'customer') &&
           text(e.note, staff ? 0 : 1, 1200);
       }
       function reply(d) {
-        return mine(resource.data) && changed(['history','version','updated','seen']) && d.seen == null && appended(d,false);
+        return mine(resource.data) && changed(['history','version','updated','seen']) && d.seen == null && appended(d,false)
+          && (!complete(resource.data) || ('receiptAt' in d && liveCode(d) &&
+            d.history[string(d.version)].supportKey == d.supportKey));
+      }
+      function issuing(d) {
+        let old=resource.data;
+        return mine(old) && complete(old) && changed(['supportKey','supportAt']) &&
+          d.supportAt == request.time && validKey(d.supportKey) &&
+          (!('supportKey' in old) || (!liveCode(old) && getAfter(supportPath(old.supportKey)).data.retired == true)) &&
+          !exists(supportPath(d.supportKey)) && getAfter(supportPath(d.supportKey)).data == {'order':id,'at':request.time};
+      }
+      function receipt(d) {
+        return changed(['receiptAt']) && !('receiptAt' in resource.data) && liveCode(resource.data) && d.receiptAt == request.time;
+      }
+      function linked(d) {
+        return !('viewKey' in resource.data) && validId(d.viewKey) && projected(d) != 'pending' &&
+          d.trashed == null && getAfter(linkPath(d.viewKey)).data.order == id;
+      }
+      function share(d) {
+        return changed(['viewKey']) && linked(d);
+      }
+      function keepLink(d) {
+        return 'viewKey' in resource.data ? d.viewKey == resource.data.viewKey :
+          (!('viewKey' in d) || linked(d));
+      }
+      // Only an approved order can advance to work and completion. A server
+      // timestamp is mandatory exactly once, and survives every later edit.
+      function transition(d) {
+        let old = resource.data;
+        let approved = old.stage in ['accepted','deposit','development','testing','balance'];
+        return 'readyAt' in old
+          ? (d.readyAt == old.readyAt && d.stage in ['ready','balance','delivered','testing','development'])
+          : (d.stage == 'ready'
+            ? (approved && d.readyAt == request.time)
+            : (!('readyAt' in d) && ((old.stage != 'delivered' && d.stage in ['review','processing','discussion','declined','accepted']) ||
+               (approved && d.stage in ['deposit','development','testing','balance']) ||
+               (old.stage == 'delivered' && d.stage == 'delivered'))));
       }
       function decision(d) {
-        return changed(['stage','price','seen','history','version','updated']) && appended(d,true) && d.seen == request.time &&
-          d.stage in ['review','processing','accepted','discussion','deposit','development','testing','balance','delivered','declined'] &&
-          (price(d.price) || (d.price == null && d.stage in ['review','processing','accepted','discussion','declined'])) &&
+        return changed(['stage','price','seen','history','version','updated','readyAt','viewKey']) && keepLink(d) && appended(d,true) && d.seen == request.time &&
+          transition(d) &&
+          (price(d.price) || (d.price == null && d.stage in ['review','processing','accepted','discussion','declined','ready'])) &&
           (d.stage != 'declined' || resource.data.stage == 'declined' || d.history[string(d.version)].note.trim().size() > 0);
       }
       function archive(d) {
@@ -103,8 +200,9 @@ service cloud.firestore {
       function opened(d) { return changed(['seen']) && d.seen == request.time && resource.data.trashed == null; }
       allow get, list: if operator() || mine(resource.data);
       allow create: if signedIn() && initial(request.resource.data);
-      allow update: if reply(request.resource.data) ||
-        (operator() && (opened(request.resource.data) || archive(request.resource.data) || decision(request.resource.data)));
+      allow update: if reply(request.resource.data) || issuing(request.resource.data) ||
+        (operator() && (opened(request.resource.data) || archive(request.resource.data) ||
+          share(request.resource.data) || receipt(request.resource.data) || decision(request.resource.data)));
       allow delete: if operator() && resource.data.trashed != null;
     }
     match /{document=**} { allow read, write: if false; }

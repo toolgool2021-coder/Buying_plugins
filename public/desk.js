@@ -1,8 +1,9 @@
 (() => {
   const { $, $$, icon, escape:esc, money, services, newOrder }=window.TL;
-  const { account, request, identify, stages, hints, summary, selectBox, stamp, day, number, readDraft, hosted, docLink, telegram }=window.TL.orders;
+  const { account, request, identify, stages, hints, summary, selectBox, stamp, number, readDraft, hosted, docLink, telegram }=window.TL.orders;
   const path=location.pathname.replace(/\/$/,'');
-  if(!hosted || !['/orders','/admin','/login'].includes(path))return;
+  const checking=new URLSearchParams(location.search).get('view')==='check';
+  if(!hosted || (!checking&&!['/orders','/admin','/login'].includes(path)))return;
   const staff=path==='/admin',desk=$('#desk'),query=new URLSearchParams(location.search);
   const scope=staff?'all':'mine';
   const small=matchMedia('(max-width: 820px)');
@@ -46,11 +47,183 @@
       ${checking&&end?'<span>Проверка</span>'+clock(checking,end):''}</div>
       ${why?'<div class="reason"><strong>Причина отклонения</strong><p>'+esc(why)+'</p></div>':''}`;
   }
-  setInterval(()=>{
-    if(document.hidden)return;
+  const localTime=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Bishkek'});
+  const coverageLabel=state=>state==='covered'?'Гарантия действует':'Гарантия истекла';
+  function coverageCard(o){
+    const w=api.warranty(o);
+    if(w.state==='waiting'){
+      if(o.stage==='declined')return '';
+      return `<section class="coverage waiting">
+        <div class="cover-title">${icon('ShieldCheck')}<strong>Гарантия · 6 месяцев</strong></div>
+        <p>Отсчёт начнётся после отметки «Плагин готов».</p>
+        ${staff&&w.canStart?'<button type="button" class="pill glass small" data-ready>'+icon('CheckCheck')+'Плагин готов</button>':''}
+      </section>`;
+    }
+    const active=w.state==='covered';
+    const date=ms=>'<time datetime="'+new Date(ms).toISOString()+'">'+localTime.format(ms)+'</time>';
+    return `<section class="coverage ${w.state}" data-coverage="${w.state}">
+      <div class="cover-title">${icon('ShieldCheck')}<strong role="status">${coverageLabel(w.state)}</strong><small>6 месяцев</small></div>
+      ${active?`<div class="cover-remains"><span>Осталось</span><b role="timer">${api.timeLeft(w.left)}</b></div>
+        <div class="cover-bar" aria-hidden="true"><i style="transform:scaleX(${w.ratio})"></i></div>`:''}
+      <div class="cover-dates"><span>Начало${date(w.start)}</span><span>Окончание${date(w.end)}</span></div>
+      <p>Время по Бишкеку${active?'':' · Дальнейшая поддержка по договорённости'}</p>
+    </section>`;
+  }
+  const publicURL=o=>location.origin+'/?view=check#'+o.viewKey;
+  async function publicCheck(){
+    document.title='Проверка гарантии · Toolgool';
+    const host=$('#hub-body');
+    const fail=()=>{
+      state.focus=null;
+      host.innerHTML=gate('Ссылка недоступна','Проверьте адрес или запросите новую ссылку у разработчика.',goHome);
+    };
+    const key=location.hash.slice(1);
+    addEventListener('hashchange',()=>location.reload());
+    try{
+      api=await account();
+      unsubscribe=await api.subscribeCheck(key,data=>{
+        const ready=data.state==='ready',no=data.state==='declined';
+        const title=no?'Заявка отклонена':ready?'Плагин готов':data.state==='approved'?'Заявка одобрена':'Заявка на рассмотрении';
+        state.focus={readyAt:data.readyAt,stage:data.state};
+        host.innerHTML=`<article class="ticket-view ${no?'declined':''}">
+          <div class="check-mark">${icon(no?'X':ready?'ShieldCheck':'Clock3')}</div>
+          <p class="ticket-number">ЗАЯВКА · ${esc(number(data.number))}</p>
+          <h1>${title}</h1>
+          ${no?'<p>Гарантия по этой заявке не начиналась.</p>':coverageCard(state.focus)}
+          <div class="ticket-note">${icon('LockKeyhole')}<p>Здесь виден только статус. Для поддержки и правок нужны чек и ID из раздела «Мои заказы». Ссылка и номер заявки их не заменяют.</p></div>
+          <a class="pill glass small" href="/orders">${icon('Package')}Мои заказы</a>
+        </article>`;
+      },fail);
+    }catch{fail()}
+  }
+  function sharePanel(o){
+    if(o.trashed)return '';
+    if(!o.viewKey)return staff&&api.ticketStage(o)!=='pending'?
+      '<button class="link" type="button" data-service-action="share">'+icon('ExternalLink')+'Создать ссылку на статус</button>':'';
+    const url=publicURL(o);
+    return `<div class="share-panel">
+      <div><a class="link" target="_blank" rel="noreferrer noopener" href="${esc(url)}">${icon('ExternalLink')}Статус по ссылке</a>
+        <button class="link" data-copy="link" type="button">${icon('Copy')}Копировать ссылку</button></div>
+      <small>Видны только номер, решение и срок гарантии.</small>
+      <input class="copy-fallback" hidden readonly aria-label="Ссылка на статус" value="${esc(url)}">
+    </div>`;
+  }
+  function supportPanel(o){
+    if(!api.eligible(o))return '';
+    const code=api.activeCode(o);
+    const value=code?api.formatCode(code.key):'';
+    const msg='Здравствуйте! Обращаюсь по заказу '+number(o.id)+'. ID поддержки '+value+'. ';
+    const verified=o.receiptAt?'Чек проверен · '+stamp(o.receiptAt):'Чек не подтверждён';
+    return `<section class="service-panel" data-support="${code?'live':'idle'}">
+      <div class="service-title">${icon('KeyRound')}<strong>ID поддержки</strong>
+        ${code?'<b role="timer">'+api.timeLeft(code.left)+'</b>':''}</div>
+      ${code?`<div class="code-slot"><code>${value}</code><button type="button" class="mini" data-copy="key" aria-label="Скопировать ID">${icon('Copy')}</button></div>
+        <p>Действует до ${localTime.format(code.end)} по Бишкеку.</p>`:
+        `<p>${o.supportKey?'Предыдущий ID истёк. ':''}${staff?'Заказчик может получить ID в своей карточке заказа.':'Нажмите кнопку, чтобы получить ID на 24 часа. После окончания срока можно запросить новый.'}</p>
+          ${staff?'':'<button type="button" class="pill glass small" data-service-action="support">'+icon('KeyRound')+(o.supportKey?'Получить новый ID':'Показать ID')+'</button>'}`}
+      <div class="receipt-status ${o.receiptAt?'checked':''}">${icon(o.receiptAt?'BadgeCheck':'ReceiptText')}${esc(verified)}</div>
+      ${staff?(code&&!o.receiptAt?'<button class="link" type="button" data-service-action="receipt">'+icon('Check')+'Подтвердить чек</button>':''):`
+        <p>${o.receiptAt?'Для сообщений о поддержке и правках нужен действующий ID.':'Отправьте ID и чек разработчику в Telegram. Скройте данные карты. После проверки чека здесь можно будет написать о поддержке и правках.'} Новые функции могут оплачиваться отдельно.</p>
+        ${code?'<a class="link" target="_blank" rel="noreferrer noopener" href="'+telegram+'?text='+encodeURIComponent(msg)+'">'+icon('Telegram')+(o.receiptAt?'Написать с ID':'Отправить ID и приложить чек')+'</a>':''}`}
+    </section>`;
+  }
+  function syncSupport(o){
+    const panel=$('[data-support]',desk);
+    if(!panel||!o)return;
+    const code=api.activeCode(o);
+    if(code&&panel.dataset.support==='live')$('[role=timer]',panel).textContent=api.timeLeft(code.left);
+    else if(Boolean(code)!==(panel.dataset.support==='live')){
+      panel.outerHTML=supportPanel(o);
+      supportControls(o);
+      if(!staff){
+        const send=$('#message-form button[type=submit]');
+        if(send)send.disabled=!code||!o.receiptAt;
+      }
+    }
+  }
+  function supportControls(o){
+    const host=$('#letter'),report=(text,good=false)=>{
+      const note=$('#letter-note');
+      if(!note||state.focus?.id!==o.id)return;
+      note.classList.toggle('saved',good);note.textContent=text;
+    };
+    $$('[data-copy]',host).forEach(btn=>btn.onclick=async()=>{
+      const key=btn.dataset.copy==='key',active=api.activeCode(o);
+      if(key&&!active){syncSupport(o);return}
+      const value=key?api.formatCode(active.key):publicURL(o);
+      try{
+        await navigator.clipboard.writeText(value);
+        const previous=btn.innerHTML;
+        btn.innerHTML=icon('Check')+(key?'':'Скопировано');
+        setTimeout(()=>{if(btn.isConnected)btn.innerHTML=previous},1700);
+      }catch{
+        if(key){
+          const range=document.createRange();range.selectNodeContents($('.code-slot code',host));
+          const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);
+        }else{
+          const input=$('.copy-fallback',host);input.hidden=false;input.select();
+        }
+        report('Скопируйте выделенный текст.');
+      }
+    });
+    $$('[data-service-action]',host).forEach(btn=>btn.onclick=async()=>{
+      const action=btn.dataset.serviceAction;
+      if(action==='receipt'&&!confirm('Вы сверили чек с оплатой по этой заявке? После подтверждения клиент сможет писать в поддержку с действующим ID.'))return;
+      const draft=$('#message-form')?.elements.note.value;
+      const fields=$('#message-form')?.elements;
+      const dirty=state.settingsDirty;
+      const open=$('.order-spec',host).open;
+      await mutate({action,id:o.id,key:o.supportKey},async result=>{
+        state.focus=result;renderLetter();
+        $('.order-spec',host).open=open;
+        const updated=$('#message-form')?.elements;
+        if(dirty&&updated&&fields){
+          updated.note.value=draft;
+          if(staff){updated.price.value=fields.price.value;updated.stage.value=fields.stage.value;updated.stage.onchange()}
+        }
+        report(({receipt:'Чек подтверждён',share:'Ссылка создана',support:'ID доступен в течение 24 часов'})[action],true);
+      });
+    });
+  }
+  function setupSearch(){
+    const form=$('#id-lookup'),feedback=$('#id-result');
+    if(!form)return;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const input=form.elements.code,button=$('button',form);
+      if(!api.normalizeCode(input.value)){feedback.textContent='Введите ID поддержки целиком, включая все пять групп символов.';return}
+      feedback.textContent='Проверяю ID…';button.disabled=true;
+      try{
+        const result=await api.findBySupportCode(input.value);
+        input.value='';feedback.textContent='Найдена заявка '+number(result.id);
+        openLetter(result.id);
+      }catch(err){feedback.textContent=err.message}
+      finally{button.disabled=false}
+    };
+    form.elements.code.oninput=()=>{feedback.textContent=''};
+  }
+  function updateClocks(){
+    if(document.hidden||!api)return;
+    const card=$('[data-coverage]',desk);
+    if(card&&state.focus){
+      const w=api.warranty(state.focus);
+      if(card.dataset.coverage!==w.state){
+        card.outerHTML=coverageCard(state.focus);
+      }else if(w.state==='covered'){
+        $('[role=timer]',card).textContent=api.timeLeft(w.left);
+        $('.cover-bar i',card).style.transform='scaleX('+w.ratio+')';
+      }
+    }
+    if(!checking)syncSupport(state.focus);
+    if(state.soonest && Date.now()>=state.soonest){
+      state.soonest=0;
+      loadList(false,false,true);
+    }
     for(const el of $$('[data-from][data-to="0"]',desk))el.textContent=seconds(Date.now()-Number(el.dataset.from));
-  },1000);
-  const phaseSets={all:'Все заявки',pending:'Ожидают решения',active:'В работе',...stages};
+  }
+  setInterval(updateClocks,1000);
+  document.addEventListener('visibilitychange',updateClocks);
+  const phaseSets={all:'Все заявки',pending:'Ожидают решения',active:'В работе',covered:'Гарантия действует',expired:'Гарантия истекла',...stages};
   if(staff){phaseSets.unread='Непрочитанные';phaseSets.trash='Корзина'}
   function display(){
     document.title=(staff?'Управление заявками':'Мои заказы')+' · Toolgool';
@@ -66,6 +239,12 @@
       ${staff?'<button type="button" class="pill glass small" data-filter="trash">'+icon('Trash2')+'Корзина</button>':'<button class="pill hot small" data-compose>'+icon('Plus')+(readDraft()?'Продолжить заявку':'Новый заказ')+'</button>'}</div>
       <div class="hub-cols">
         <aside class="mailbox">
+          ${staff?`<form id="id-lookup" class="id-lookup">
+            <label for="support-query">${icon('KeyRound')}Проверить ID поддержки</label>
+            <div><input id="support-query" name="code" maxlength="65" placeholder="SUP-XXXX-XXXX-…" required autocapitalize="characters" autocomplete="off" spellcheck="false">
+              <button class="pill glass small" type="submit">Найти</button></div>
+            <p id="id-result" role="status"></p>
+          </form>`:''}
           <div class="mail-tools">
             <div class="find-order">${icon('Search')}<input type="search" id="find-order" aria-label="Поиск по заявкам" maxlength="95" placeholder="${staff?'Название, номер или @ник':'Название или номер'}"></div>
             <button type="button" class="mini" id="sync" aria-label="Обновить заявки" title="Обновить заявки">${icon('RefreshCw')}</button>
@@ -89,7 +268,7 @@
     };
     $$('[data-filter]',desk).forEach(b=>b.onclick=()=>filter(state.filter===b.dataset.filter?'all':b.dataset.filter));
     if($('[data-compose]',desk))$('[data-compose]',desk).onclick=()=>newOrder();
-    placeholder();
+    setupSearch();placeholder();
   }
   function filter(f){
     limit=20;state.filter=f;$('[name=filter]',desk).value=f;
@@ -115,7 +294,7 @@
     const host=$('#mail-list'),list=state.items;
     const blank=state.filter==='trash'?'Корзина пуста':state.find||state.filter!=='all'?'Нет совпадений':staff?'Новых заявок пока нет':'Заказов пока нет';
     const html=list.map(o=>`<button class="mail-row ${state.focus?.id===o.id?'selected':''}" data-letter="${o.id}">
-      <span class="envelope">${icon(services[o.request.category]?.[1]||'Puzzle')}</span>
+      <span class="envelope">${icon(services[o.request.category]?.[1]||'Puzzle')}${coverBadge(o)}</span>
       <span class="mail-info"><span class="meta-line">${staff&&!o.seen&&!o.trashed?'<i title="Не прочитано" aria-label="Не прочитано"></i>':''}${number(o.id)} · ${stamp(o.updated)}</span>
       <strong>${esc(o.request.title)}</strong>
       <span class="mail-caption">${o.trashed?'В корзине':badgeText(o)}${staff?' · '+esc(o.request.contact):o.price?' · '+money(o.price):''}</span></span></button>`).join('');
@@ -127,6 +306,11 @@
       if(item)openLetter(item.dataset.letter);
     };
   }
+  function coverBadge(o){
+    const w=api.warranty(o);
+    if(w.state==='waiting'||o.trashed)return '';
+    return '<span class="shield-dot '+w.state+'" title="'+coverageLabel(w.state)+'" aria-label="'+coverageLabel(w.state)+'">'+icon('ShieldCheck')+'</span>';
+  }
   function badgeText(o){return '<span class="stage-text '+o.stage+'">'+esc(stages[o.stage])+'</span>'}
   async function loadList(append=false,refresh=false,quiet=false){
     const seq=++state.listRequest,btn=$('#sync');
@@ -136,6 +320,7 @@
       const result=await request(url({filter:state.filter,search:state.find,limit}));
       if(seq!==state.listRequest)return;
       state.items=result.items;
+      state.soonest=result.soonest;
       state.more=result.next;
       $('#focus-filter').textContent=staff?'Новые · '+result.counts.unread:'В очереди · '+result.counts.pending;
       $('#list-note').textContent='';paintRows();
@@ -146,7 +331,7 @@
   }
   function openLetter(id,created=false){
     if(state.pending)return;
-    if(state.focus?.id!==id&&state.settingsDirty&&!confirm('Выйти из карточки без сохранения изменений?'))return;
+    if(state.settingsDirty&&!confirm('Выйти из карточки без сохранения изменений?'))return;
     state.settingsDirty=false;state.focus=null;
     desk.classList.add('reading');updateURL(id);
     $('#letter').innerHTML='<div class="desk-empty">'+icon('LoaderCircle')+'Загрузка заявки…</div>';
@@ -159,7 +344,7 @@
     try{
       const result=await request(url(quiet||created?{id}:{id,refresh:1}));if(seq!==state.detailRequest||state.pending)return;
       const old=state.focus;
-      if(quiet&&old?.version===result.version)return;
+      if(quiet&&old?.version===result.version&&old?.supportKey===result.supportKey&&old?.receiptAt===result.receiptAt&&old?.viewKey===result.viewKey)return;
       if(quiet&&state.settingsDirty){
         $('#letter-note').textContent='В заявке есть изменения. Скопируйте черновик и обновите карточку перед отправкой.';return;
       }
@@ -188,29 +373,26 @@
   }
   function editor(o){
     if(o.trashed)return '<div class="bin-actions"><button class="pill glass small" data-action="restore">'+icon('Undo2')+'Восстановить</button><button class="danger link" data-action="purge">'+icon('Trash2')+'Удалить навсегда</button></div>';
-    const actions=staff?`<div class="decisions">
+    const options=Object.fromEntries(Object.entries(stages).filter(([key])=>api.canMove(o,key)));
+    const approved=api.ticketStage(o)==='approved'||api.eligible(o);
+    if(!staff&&api.eligible(o)&&(!api.activeCode(o)||!o.receiptAt))return docLink;
+    const choices=staff&&!approved&&options.accepted?`<div class="decisions">
         <button type="button" data-choice="processing">${icon('Clock3')}На проверку</button>
         <button type="button" data-choice="accepted">${icon('Check')}Одобрить</button>
-        <button type="button" data-choice="declined">${icon('X')}Отклонить</button></div>
-      <div class="form-grid"><label>Статус${selectBox('stage',stages,o.stage)}</label>
-      <label>Цена, сом<input type="number" name="price" value="${o.price??''}" min="500" max="999999999" inputmode="numeric" placeholder="От 500"></label></div>`:'';
+        <button type="button" data-choice="declined">${icon('X')}Отклонить</button></div>`:'';
+    const actions=staff?`${choices}${approved?'<details class="extra-actions"><summary>Цена и этап работы '+icon('ChevronDown')+'</summary>':''}<div class="form-grid"><label>Статус${selectBox('stage',options,o.stage)}</label>
+      <label>Цена, сом<input type="number" name="price" value="${o.price??''}" min="500" max="999999999" inputmode="numeric" placeholder="От 500"></label></div>${approved?'<button type="button" class="link danger" data-action="trash">'+icon('Trash2')+'В корзину</button></details>':''}`:'';
     return `<form class="letter-form" id="message-form">${actions}
-      <label><span id="message-label">${staff?'Комментарий клиенту':'Сообщение разработчику'}</span>
+      <label><span id="message-label">${staff?'Комментарий клиенту':api.eligible(o)?'Обращение в поддержку · ID прикрепится автоматически':'Сообщение разработчику'}</span>
         <textarea name="note" rows="2" ${staff?'':'required'} maxlength="1200" placeholder="Напишите сообщение"></textarea></label>
       <p class="hint" id="decision-help" hidden></p>
       <div class="send-row"><button type="submit" class="pill hot small">${icon(staff?'Check':'Send')}<span>${staff?'Сохранить':'Отправить'}</span></button>
-        ${staff?'<button type="button" class="link danger" data-action="trash">'+icon('Trash2')+'Удалить</button>':docLink}</div>
+        ${staff?(approved?'':'<button type="button" class="link danger" data-action="trash">'+icon('Trash2')+'Удалить</button>'):docLink}</div>
       </form>`;
   }
   function renderLetter(created=false){
     const o=state.focus,d=o.request;
     const contact=staff?'https://t.me/'+encodeURIComponent(d.contact.slice(1)):telegram+'?text='+encodeURIComponent('Здравствуйте! Пишу по заказу '+number(o.id)+'.');
-    const delivery=o.history.find(e=>e.stage==='delivered');
-    let until='';
-    if(delivery&&o.stage==='delivered'){
-      const date=new Date(delivery.at+21600000);date.setUTCFullYear(date.getUTCFullYear()+1);
-      until='<p class="hint">Бесплатная поддержка до '+day(date.toISOString().slice(0,10))+'</p>';
-    }
     const cost=o.price?'<strong>'+money(o.price)+'</strong><span>Два платежа по '+money(o.price/2)+'</span>':
       '<strong>'+(d.budget?'Бюджет '+money(d.budget):'Нужна оценка')+'</strong><span>'+(d.negotiable?'Можно обсудить цену':'Цена пока не согласована')+'</span>';
     const host=$('#letter');
@@ -222,8 +404,9 @@
       <a class="link" target="_blank" rel="noopener noreferrer" href="${contact}">${icon('Telegram')} ${staff?esc(d.contact):'@Toolgool'}</a></div>
       ${track(o)}
       ${!staff&&!o.trashed?'<p class="case-hint">'+esc(hints[o.stage])+'</p>':''}
-      <div class="quote">${cost}</div>${until}
-      <details class="order-spec" ${staff?'open':''}><summary>Детали заявки ${icon('Plus')}</summary>${summary(d)}</details>
+      <div class="quote">${cost}</div>${coverageCard(o)}
+      ${sharePanel(o)}${supportPanel(o)}
+      <details class="order-spec" ${staff&&api.ticketStage(o)==='pending'?'open':''}><summary>Детали заявки ${icon('Plus')}</summary>${summary(d)}</details>
       <div id="letter-note" role="status"></div>${editor(o)}
       <h3 class="history-title">${icon('History')}История заявки</h3><div class="thread">${events(o)}</div>`;
     if(document.documentElement.dataset.fx!=='off'){
@@ -238,6 +421,7 @@
       if(!state.settingsDirty||confirm('Обновить заявку и сбросить несохранённые изменения?')){state.settingsDirty=false;loadDetail(o.id)}
     };
     $$('[data-action]',host).forEach(b=>b.onclick=()=>manage(b.dataset.action,o));
+    supportControls(o);
     const form=$('#message-form');if(!form)return;
     const f=form.elements;
     form.oninput=()=>state.settingsDirty=true;
@@ -245,27 +429,50 @@
       const decision=()=>{
         const choice=f.stage.value,reject=choice==='declined'&&o.stage!=='declined';
         const start=choice==='development'&&o.stage!==choice;
+        const completion=choice==='ready'&&api.warranty(o).canStart;
         const delivered=choice==='delivered'&&o.stage!==choice;
         f.note.required=reject;
         f.price.required=['deposit','development','testing','balance','delivered'].includes(choice);
         $('#message-label').textContent=reject?'Причина отклонения · увидит клиент':'Комментарий клиенту';
         const help=$('#decision-help');
-        help.hidden=!start&&!delivered&&!reject;
-        help.textContent=reject?'Клиент увидит это сообщение в карточке заказа.':start?'Переход в разработку подтверждает получение предоплаты.':'После передачи файла начнётся год бесплатной поддержки.';
+        help.hidden=!start&&!delivered&&!reject&&!completion;
+        help.textContent=reject?'Клиент увидит это сообщение в карточке заказа.':start?'Переход в разработку подтверждает получение предоплаты.':completion?'Подтверждение запустит гарантию на 6 месяцев.':'Передача файла подтверждает полную оплату. Срок гарантии не изменится.';
         $$('[data-choice]',host).forEach(b=>b.setAttribute('aria-pressed',choice===b.dataset.choice));
-        $('button[type=submit] span',form).textContent=choice===o.stage?'Сохранить':({processing:'Начать проверку',accepted:'Одобрить заявку',declined:'Отклонить заявку'})[choice]||'Сохранить статус';
+        $('button[type=submit] span',form).textContent=choice===o.stage?'Сохранить':({processing:'Начать проверку',accepted:'Одобрить заявку',ready:completion?'Начать гарантию':'Сохранить статус',declined:'Отклонить заявку'})[choice]||'Сохранить статус';
       };
+      if(api.warranty(o).canStart){
+        for(const option of f.stage.options){
+          if(['ready','review','processing','discussion','declined'].includes(option.value))option.hidden=true;
+        }
+      }
       f.stage.onchange=decision;
+      const markReady=$('[data-ready]',host);
+      if(markReady)markReady.onclick=()=>{
+        f.stage.value='ready';
+        decision();
+        form.requestSubmit();
+      };
       $$('[data-choice]',host).forEach(b=>b.onclick=()=>{
-        f.stage.value=b.dataset.choice;state.settingsDirty=true;decision();if(f.note.required)f.note.focus();
+        f.stage.value=b.dataset.choice;state.settingsDirty=true;decision();
+        if(f.note.required)f.note.focus();
+        else if(f.stage.value!==o.stage)form.requestSubmit();
       });
       decision();
     }
     form.onsubmit=async e=>{
       e.preventDefault();if(state.pending)return;
       const data={id:o.id,version:o.version,note:f.note.value.trim()};
+      if(!staff&&api.eligible(o)){
+        const code=api.activeCode(o);
+        if(!code||!o.receiptAt){syncSupport(o);$('#letter-note').textContent='Для поддержки получите новый ID и подтвердите чек.';return}
+        data.key=code.key;
+      }
       if(staff){
         data.stage=f.stage.value;data.price=f.price.value?Number(f.price.value):null;
+        if(data.stage==='ready'&&api.warranty(o).canStart &&
+           !confirm('Завершить работу над плагином? Начнётся гарантия на 6 месяцев. Перезапустить её нельзя. Оплата и передача отмечаются отдельно.')){
+          f.stage.value=o.stage;decision();return;
+        }
         if(data.stage!==o.stage&&['development','delivered'].includes(data.stage)){
           const question=data.stage==='development'?'Подтверждаете получение предоплаты и начало разработки?':'Подтверждаете полную оплату и передачу файла клиенту?';
           if(!confirm(question))return;
@@ -276,7 +483,10 @@
         state.focus=result;state.settingsDirty=false;renderLetter();
         if(collapsed)$('.order-spec',host).open=false;
         $('#letter-note').classList.add('saved');
-        $('#letter-note').textContent=staff?'Изменения сохранены':'Сообщение отправлено';
+        const started=data.stage==='ready'&&api.warranty(o).canStart;
+        if(data.stage==='accepted'&&data.stage!==o.stage)$('[data-ready]',host)?.scrollIntoView({block:'nearest'});
+        $('#letter-note').textContent=started?'Плагин готов. Гарантия действует.':staff?'Изменения сохранены':'Сообщение отправлено';
+        if(started)$('.coverage',host).scrollIntoView({block:'nearest'});
       });
     };
   }
@@ -418,6 +628,7 @@
     header();
     $('#hub-body').innerHTML='<div class="desk-empty">'+icon('LoaderCircle')+'Открываю кабинет…</div>';
     try{
+      if(checking){await publicCheck();return}
       api=await account();
       const actor=state.session=await identify();
       const next=api.destination(actor,resume);

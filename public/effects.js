@@ -30,7 +30,7 @@
     }
     setTimeout(()=>clear(el),735);
   },{capture:true});
-  if(root.dataset.service==='local'&&(/^\/(orders|admin|login)\/?$/.test(location.pathname)||['login','orders','admin'].includes(new URLSearchParams(location.search).get('view'))))return;
+  if(root.dataset.service==='local'&&(/^\/(orders|admin|login)\/?$/.test(location.pathname)||['check','login','orders','admin'].includes(new URLSearchParams(location.search).get('view'))))return;
 
   // Each animation illustrates the selected example. All markup is local
   // and fixed. A new selection replaces the old scene and its animations.

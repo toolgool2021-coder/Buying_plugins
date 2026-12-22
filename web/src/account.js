@@ -1,10 +1,28 @@
 import { initializeApp } from "firebase/app";
 import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, setPersistence, onAuthStateChanged,
   createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, signOut } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
-import { roleFor, problem, page, readOrder, submit, change, watch, destination } from "./data.js";
+import { isTicketKey, lookupCode } from "./support.js";
+import { doc, onSnapshot, getFirestore } from "firebase/firestore";
+import { roleFor, problem, page, readOrder, submit, change, watch, destination } from "./data.js?v=16";
 
 export { destination };
+export { eligible, activeCode, normalizeCode, formatCode, ticketStage } from "./support.js";
+export async function subscribeCheck(key,update,error){
+  if(!isTicketKey(key))throw problem("Проверьте ссылку.");
+  await open();
+  return onSnapshot(doc(db,"checks",key),{includeMetadataChanges:true},snap=>{
+    if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+    if(!snap.exists()){error();return}
+    const d=snap.data();
+    update({number:d.number,state:d.state,readyAt:d.start?.toMillis()??null});
+  },error);
+}
+export async function findBySupportCode(text){
+  const actor=await identify();
+  if(!actor?.owner)throw problem("Доступ закрыт.");
+  try{return await lookupCode(db,actor,text)}catch(e){throw friendly(e)}
+}
+export { warranty, canMove, timeLeft } from "./warranty.js";
 const messages={
   "auth/invalid-email":"Проверьте адрес электронной почты.",
   "auth/email-already-in-use":"Этот адрес уже используется. Войдите или восстановите пароль.",

@@ -228,7 +228,7 @@ test('3D puzzle draws real faces and keeps rendering after every animation witho
     requestAnimationFrame:fn=>{next=fn},cancelAnimationFrame:noop,setTimeout:noop,clearTimeout:noop});
   for(const f of ['outlines','model','scene'])vm.runInContext(fs.readFileSync('public/'+f+'.js','utf8'),context);
   assert.equal(find('.tilt').child.dataset.renderer,'canvas3d');
-  for(const mode of ['1','2','3','5','0','1']){
+  for(const mode of ['6','7','1','2','3','5','0','6']){
     find('#piece').onclick({detail:1});
     assert.equal(find('.art').dataset.mode,mode);
     for(let n=0;n<3;n++){
@@ -251,7 +251,7 @@ test('3D puzzle draws real faces and keeps rendering after every animation witho
   piece.onpointerdown(touch);
   piece.onpointerup(touch);
   piece.onclick({detail:1});
-  assert.equal(find('.art').dataset.mode,'2');
+  assert.equal(find('.art').dataset.mode,'7');
   find('#fx').onclick();
   assert.equal(piece.disabled,true);
 });

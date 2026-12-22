@@ -374,18 +374,20 @@
         if(Math.abs(velocity)<1.35)yaw+=(home-yaw)*(1-Math.exp(-dt*3.45));
       }
       pitch+=(py*.33-pitch)*(1-Math.exp(-dt*6));
+      const vortex=mode===6?burst:0;
+      const arc=mode===7?burst:0;
       const trace=mode===5?burst:0;
       const scan=mode===3?burst:trace*.66, power=mode===4?burst:0;
       spin+=(Math.min(1,Math.abs(velocity)*.18)-spin)*(1-Math.exp(-dt*9));
       const angle=yaw+px*.25+(motion?.14*Math.sin(t*.73):0)-.318+
         (mode===1?burst*.83:mode===0?ease*tau:0)-scan*.85;
       const x=pitch-.319+(motion?.056*Math.sin(t*.92):0)+(mode===2?ease*tau:0);
-      const roll=mode===4?ease*tau:0;
-      const rot=rotation(x+.5*power+trace*.91,angle-.63*power+(mode===5?ease*tau:0),.135+Math.sin(t*.91)*.044+(mode===0?-.49:.2)*burst+roll-.22*charge);
-      const gap=(mode===1?.53:.26)*burst+.018*energy+.22*power+.15*spin+.36*trace;
-      const zoom=.76/viewportScale*(1-.17*burst-.085*scan-.09*charge+.085*power);
+      const roll=mode===4?ease*tau:mode===6?-ease*tau:0;
+      const rot=rotation(x+.5*power+trace*.91+vortex*.78-arc*.32,angle-.63*power+vortex*1.42+arc*.46*Math.sin(phase*tau*2)+(mode===5?ease*tau:0),.135+Math.sin(t*.91)*.044+(mode===0?-.49:.2)*burst+roll-.22*charge);
+      const gap=(mode===1?.53:.26)*burst+.018*energy+.22*power+.15*spin+.36*trace+.23*vortex+arc*(.28+.11*Math.sin(phase*12));
+      const zoom=.76/viewportScale*(1-.17*burst-.085*scan-.09*charge+.085*power-.22*vortex+.055*arc);
       render(rot,zoom,gap,t,clamp(energy*.52+burst+charge*.36+spin*.45));
-      if(ctx)illuminate(ctx,light.width,rot,zoom,gap,t,energy,burst+charge,scan+spin*.35);
+      if(ctx)illuminate(ctx,light.width,rot,zoom,gap,t,energy,burst+charge,scan+spin*.35+arc*.8);
     };
     const grab=()=>{dragging=true;turn=yaw;velocity=0;moveAt=performance.now();lastTurn=turn};
     const drag=(x,size)=>{
