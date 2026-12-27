@@ -40,9 +40,23 @@
     const clock=(from,to)=>'<b data-from="'+from+'" data-to="'+to+'">'+seconds((to||Date.now())-from)+'</b>';
     const declined=o.stage==='declined';
     const why=declined?o.history.find(e=>e.stage==='declined'&&e.at===end)?.note:'';
+    const w=api.warranty(o),finished=w.state!=='waiting';
     const phases=[['Заявка',start],['Проверка',checking],[declined?'Отклонена':end?'Одобрена':'Решение',end]];
-    const stateIndex=end?2:checking?1:0;
-    return `<div class="phase-track ${declined?'rejected':''}">${phases.map(([text,at],i)=>`<div class="${i===stateIndex?'now':i<stateIndex?'past':''}"><i>${icon(i===2&&declined?'X':i<=stateIndex&&(end||i<stateIndex)?'Check':'CircleDot')}</i><span>${text}</span><small>${at?stamp(at):end?'Без проверки':'Ожидается'}</small></div>`).join('')}</div>
+    if(!declined)phases.push(['Готово',w.start]);
+    const stateIndex=finished?3:end?2:checking?1:0;
+    const steps=phases.map(([title,at],i)=>{
+      const current=i===stateIndex,done=i<stateIndex;
+      const action=i===3&&staff&&w.canStart;
+      const glyph=i===2&&declined?'X':i===3?'ShieldCheck':done||current&&end?'Check':'CircleDot';
+      const caption=i===1&&end?'Без проверки':i===3&&end?(action?'Отметить':'В работе'):'Ожидается';
+      const details=at?('<time datetime="'+new Date(at).toISOString()+'">'+stamp(at).replace(', ','<br>')+'</time>'):caption;
+      const content='<i>'+icon(glyph)+'</i><span>'+title+'</span><small>'+details+'</small>';
+      return `<div class="${current?'now':done?'past':''}" ${current?'aria-current="step"':''} style="--step:${i}">
+        ${action?'<button type="button" data-finish-step aria-label="Отметить плагин готовым">'+content+'</button>':content}
+      </div>`;
+    }).join('');
+    return `<div class="phase-track ${declined?'rejected':'four'} ${finished?w.state:''}" role="group" aria-label="Этапы заявки">${steps}</div>
+      ${finished?'<div class="phase-warranty '+w.state+'">'+icon('ShieldCheck')+coverageLabel(w.state)+'</div>':''}
       <div class="duration">${icon('Clock3')}<span>${end?'До решения':checking?'Проверка идёт':'В очереди'}</span>${clock(end?start:checking||start,end)}
       ${checking&&end?'<span>Проверка</span>'+clock(checking,end):''}</div>
       ${why?'<div class="reason"><strong>Причина отклонения</strong><p>'+esc(why)+'</p></div>':''}`;
@@ -209,6 +223,12 @@
       const w=api.warranty(state.focus);
       if(card.dataset.coverage!==w.state){
         card.outerHTML=coverageCard(state.focus);
+        const trackEl=$('.phase-track',desk),label=$('.phase-warranty',desk);
+        if(label&&trackEl){
+          trackEl.classList.replace('covered','expired');
+          label.classList.replace('covered','expired');
+          label.innerHTML=icon('ShieldCheck')+coverageLabel(w.state);
+        }
       }else if(w.state==='covered'){
         $('[role=timer]',card).textContent=api.timeLeft(w.left);
         $('.cover-bar i',card).style.transform='scaleX('+w.ratio+')';
@@ -409,7 +429,7 @@
       <details class="order-spec" ${staff&&api.ticketStage(o)==='pending'?'open':''}><summary>Детали заявки ${icon('Plus')}</summary>${summary(d)}</details>
       <div id="letter-note" role="status"></div>${editor(o)}
       <h3 class="history-title">${icon('History')}История заявки</h3><div class="thread">${events(o)}</div>`;
-    if(document.documentElement.dataset.fx!=='off'){
+    if(document.documentElement.dataset.fx!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
       const target=$('.phase-track .now',host);
       target?.animate([{opacity:.35,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:450,easing:'ease-out'});
       $('.thread-event',host)?.animate([{transform:'translateX(-8px)',opacity:0},{transform:'translateX(0)',opacity:1}],{duration:380,easing:'ease-out'});
@@ -447,6 +467,8 @@
       }
       f.stage.onchange=decision;
       const markReady=$('[data-ready]',host);
+      const finishStep=$('[data-finish-step]',host);
+      if(finishStep&&markReady)finishStep.onclick=()=>markReady.click();
       if(markReady)markReady.onclick=()=>{
         f.stage.value='ready';
         decision();

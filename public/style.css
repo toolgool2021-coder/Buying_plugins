@@ -993,3 +993,44 @@ dialog#docs{width:min(calc(100% - 32px),725px)}
  .service-title{gap:6px}.service-title strong{font-size:.9rem}.service-title b{font-size:.86rem}
  .service-panel .link{text-align:left;white-space:normal}
 }
+
+/* Order milestones */
+.phase-track.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.phase-track>div{align-content:start;min-width:0;--delay:calc(var(--step)*135ms)}
+.phase-track small{line-height:1.45;max-width:none}
+.phase-track [data-finish-step]{display:grid;justify-items:center;gap:6px;width:100%;padding:0;border:0;background:transparent;color:#9cf3c4;cursor:pointer;line-height:inherit;border-radius:12px}
+.phase-track [data-finish-step] i{color:#99f4c3;background:#173429;border-color:#71e9ad}
+.phase-track [data-finish-step] small{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.phase-track.four>div:nth-child(3).now i{border-color:#7ecc98;color:#99edbe;background:#57c88b14}
+.phase-track.four.expired>div:last-child i{color:#c6c6ce;background:#ffffff09;border-color:#76767d}
+.phase-track.four.covered>div:last-child i{background:#8bf4bd;color:#0d2821;box-shadow:0 0 20px #68f8b642}
+.phase-warranty{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--sub);font-size:.86rem;font-weight:700;margin:-4px 0 17px}
+.phase-warranty.covered{color:#98efc0}
+.phase-warranty .icon{width:17px;height:17px}
+.phase-track.four.covered>div:nth-child(3):before{background:linear-gradient(90deg,var(--accent),#88efb7)}
+@media(max-width:480px){
+ .phase-track.four{margin-inline:-8px}
+ .phase-track.four span{font-size:clamp(11px,3.15vw,13px)}
+ .phase-track.four small{font-size:clamp(10px,2.85vw,12px);font-variant-numeric:tabular-nums}
+ .phase-track.four i{width:32px;height:32px}
+ .phase-track.four>div:not(:last-child)::before{top:15px;left:calc(50% + 20px);width:calc(100% - 40px)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .phase-track>div i{animation:milestone-in .52s var(--ease) var(--delay) backwards}
+ .phase-track>div.past:before{transform-origin:left;animation:route-in .4s var(--ease) calc(var(--delay) + .15s) backwards,run-line 3s linear infinite}
+ .phase-track>div.past:after{content:"";position:absolute;top:16px;left:calc(50% + 23px);height:4px;width:4px;border-radius:50%;background:white;box-shadow:0 0 7px var(--light);animation:route-spark 3.6s ease-in-out calc(.55s + var(--step)*.48s) infinite both}
+ .phase-track.four.covered>div:last-child.now i:after,.phase-track [data-finish-step] i:after{content:"";display:block;position:absolute;inset:0;border-radius:50%;border:1px solid #8bf4bd;animation:check-wave 2.4s ease-out infinite}
+ .phase-track [data-finish-step]:hover i{transform:scale(1.09)}
+ .phase-warranty{animation:arrive .54s var(--ease) .45s backwards}
+ .phase-warranty.covered .icon{animation:seal-glow 2.7s ease-in-out infinite}
+ .thread-event:nth-child(-n+5){animation-fill-mode:backwards}
+ .thread-event:nth-child(2){animation-delay:.09s}
+ .thread-event:nth-child(3){animation-delay:.17s}
+ .thread-event:nth-child(4){animation-delay:.25s}
+ .thread-event:nth-child(5){animation-delay:.32s}
+}
+@media(max-width:480px){.phase-track.four>div.past:after{top:14px}}
+@keyframes milestone-in{0%{opacity:0;transform:translateY(7px) scale(.55)}65%{transform:scale(1.13)}100%{opacity:1;transform:scale(1)}}
+@keyframes route-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes route-spark{0%{opacity:0}4%{opacity:1}16%,100%{opacity:0;left:calc(150% - 26px)}}
+@keyframes seal-glow{50%{filter:drop-shadow(0 0 5px #77efb6);transform:scale(1.12)}}
